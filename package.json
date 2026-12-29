@@ -10,7 +10,7 @@
     "electron": "22.3.27",
     "electron-builder": "23.6.0"
   },
-  "description": "霧鎖王國開服工具",
+  "description": "Enshrouded Server Tool",
   "author": "local",
   "build": {
     "appId": "local.enshrouded.gui",
