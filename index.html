@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="zh-Hant"><head><meta charset="utf-8"><title>霧鎖王國開服工具</title>
+<html lang="zh-Hant"><head><meta charset="utf-8"><title>Enshrouded Server Tool</title>
 <style>
 :root{--bg:#0d1420;--panel:#141d2d;--panel2:#1a2538;--line:#25324a;--tx:#e6edf7;--mu:#8b9bb4;--ac:#7cc4f0;--acd:#2b6a97;--ok:#5cc98a;--er:#ef6b61;--wa:#e8b85a}
 *{box-sizing:border-box}
@@ -37,7 +37,7 @@ h3+.row{border-top:0}
 .row label{cursor:help;text-decoration:underline dotted #567}.row .ctl{display:flex;gap:8px;align-items:center}
 .row .ctl input[type=range]{flex:1;accent-color:var(--ac)}
 input[type=text],input[type=number],select{background:var(--panel2);color:var(--tx);border:1px solid var(--line);border-radius:6px;padding:5px 8px;font:inherit}
-.ctl>input[type=text],.ctl>select{flex:1}input[type=number]{width:72px}
+.ctl>input[type=text],.ctl>select{flex:1}.ctl>select.tm{flex:none;width:68px}.ctl>input[type=checkbox]{width:16px;height:16px;margin:0;accent-color:var(--ac)}input[type=number]{width:72px}
 .u{font-size:12px;color:var(--mu)}
 fieldset{border:0;padding:0;margin:0;min-width:0}fieldset:disabled{opacity:.45}
 .g .head,.pwrow{display:flex;gap:8px;align-items:center;margin-bottom:8px}.g .head input,.pwrow input{flex:1}.g .head input{font-weight:bold}
@@ -57,7 +57,7 @@ table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:7px 8px;
 @media (prefers-reduced-motion:no-preference){button.b{transition:filter .15s}}
 </style></head><body>
 <nav>
- <h1>霧鎖王國開服</h1>
+ <h1>霧鎖王國 - 伺服器</h1>
  <button data-p="console" class="on">控制台</button><button data-p="settings">伺服器設定</button><button data-p="groups">身分組</button><button data-p="bans">黑名單</button><button data-p="backup">地圖備份</button><button data-p="install">伺服器安裝</button>
  <div class="st"><span class="dot" id="dot"></span><span id="status">未啟動</span></div>
 </nav>
@@ -65,10 +65,15 @@ table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:7px 8px;
 <div class="pages">
  <section class="page on" id="p-console">
   <h2>控制台</h2>
-  <div class="card big"><div class="s" id="status2">未啟動</div><button class="b go" id="start">一鍵開服</button><button class="b stop" id="stop" disabled>關閉伺服器</button></div>
+  <div class="card big"><div class="s" id="status2">未啟動</div><button class="b go" id="start">啟動</button><button class="b stop" id="stop" disabled>關閉伺服器</button></div>
   <details class="card"><summary data-tip="在遊戲的「搜尋 IPv4」輸入這些位址就能連到伺服器。Radmin / Tailscale 的位址要雙方都加入同一個虛擬網路才有用。朋友也可以在你進入伺服器後,從 Steam 好友清單加入你。">連線位址</summary>
    <div id="addrs"></div>
-   <div class="row w"><label data-tip="用位址(本機以外)連進來時,伺服器這台電腦的 Windows 防火牆要放行 UDP 連接埠(預設 15637)。按鈕會要求系統管理員授權,並建立放行規則。">防火牆</label><div class="ctl"><span id="fwst">檢查中…</span></div><button class="b sm" id="fw" disabled>放行 UDP</button></div>
+   <div class="row w"><label data-tip="用位址(本機以外)連進來時,伺服器這台電腦的 Windows 防火牆要放行 UDP 連接埠(預設 15637)。按鈕會要求系統管理員授權,並建立放行規則。">防火牆</label><div class="ctl"><span id="fwst">檢查中…</span></div><span><button class="b sm" id="fwre">重新檢查</button> <button class="b sm" id="fw" disabled>放行 UDP</button></span></div><div class="u" id="fwd" style="white-space:pre-wrap;user-select:text"></div>
+  </details>
+  <details class="card"><summary data-tip="每天到了設定的時間,自動關服(會存檔)、用 SteamCMD 更新,再重新開服。這個工具要保持開啟才會執行。">每日自動重啟並更新 (<span id="scSum">未啟用</span>)</summary>
+   <div class="row w"><label data-tip="伺服器原本沒在執行時,只會更新,不會開服。">啟用</label><div class="ctl"><input type="checkbox" id="scOn"></div></div>
+   <div class="row w"><label data-tip="使用這台電腦的時間(24 小時制)。線上的玩家會被中斷連線,建議選沒人玩的時段。">每天時間</label><div class="ctl"><select id="scH" class="tm" aria-label="時"></select><span class="u">時(整點)</span></div></div>
+   <div class="u" id="scInfo" style="white-space:pre-wrap;margin-top:6px"></div>
   </details>
   <div id="err" class="err"></div>
   <details class="card"><summary>在線成員 (<span id="n">0</span>)</summary><ul id="players"></ul></details>
@@ -82,12 +87,12 @@ table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:7px 8px;
  </section>
  <section class="page" id="p-groups"><h2>身分組</h2><div class="u" style="margin-bottom:10px">玩家輸入哪個密碼,就取得該身分組的權限。若全部都不想設密碼,需刪到只剩一個身分組(最多只能有一個不設密碼)。</div><div id="gcheck" style="margin-bottom:10px"></div><div id="groupsBox"></div><button class="b" id="addg">＋ 新增身分組</button></section>
  <section class="page" id="p-bans"><h2>黑名單</h2><div id="banBox"></div></section>
- <section class="page" id="p-backup"><h2>地圖備份</h2><div class="card"><button class="b pri" id="bk">備份目前地圖</button> <span class="u" id="bkmsg"></span><div class="u" style="margin-top:6px">備份放在伺服器資料夾的 world-backups。備份與還原都要先關閉伺服器;還原前會自動再備份一份目前的地圖。</div></div><div id="bkList"></div></section>
+ <section class="page" id="p-backup"><h2>地圖備份</h2><div class="card"><button class="b pri" id="bk">備份目前地圖</button> <span class="u" id="bkmsg"></span><div class="u" id="bkdir"></div><div class="u" style="margin-top:6px">備份放在伺服器資料夾的 world-backups。備份與還原都要先關閉伺服器;還原前會自動再備份一份目前的地圖。</div></div><div id="bkList"></div></section>
  <section class="page" id="p-install"><h2>伺服器安裝</h2>
   <div class="card"><h3>路徑</h3><div class="row"><label data-tip="請自行從 Valve 下載 SteamCMD 並解壓縮,這裡選到有 steamcmd.exe 的資料夾。">SteamCMD 資料夾</label><div class="ctl"><span class="u" id="scDir" style="flex:1;word-break:break-all"></span></div><button class="b sm" id="chooseSc">選擇</button></div>
   <div class="row"><label data-tip="遊戲伺服器要安裝(或已安裝)的資料夾,存檔與設定檔都在這裡。更新前請先關閉伺服器。">遊戲伺服器資料夾</label><div class="ctl"><span class="u" id="svDir" style="flex:1;word-break:break-all"></span></div><button class="b sm" id="choose">選擇</button></div>
   </div>
-  <div class="card"><h3>安裝與更新</h3><button class="b pri" id="inst">安裝伺服器</button> <button class="b pri" id="upd">更新伺服器</button> <span class="u" id="instmsg"></span></div></section>
+  <div class="card"><h3>安裝與更新</h3><div class="row w"><label data-tip="遊戲版本是伺服器啟動時記錄的編號;Steam build 是 Steam 安裝檔的編號。這兩個都不是「1.0.x」形式的版本名稱。">目前版本</label><div class="ctl"><span id="ver" style="white-space:pre-wrap;user-select:text"></span></div></div><button class="b pri" id="inst">安裝伺服器</button> <button class="b pri" id="upd">更新伺服器</button> <span class="u" id="instmsg"></span></div></section>
 </div>
 <div id="bar"><div class="m" id="msg"></div><button class="b pri" id="save">儲存設定</button></div>
 </main>
@@ -96,13 +101,13 @@ table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:7px 8px;
 <script>
 const $=id=>document.getElementById(id);
 const L={stopped:'未啟動',starting:'啟動中…',running:'執行中',stopping:'關閉中(存檔中,請稍候)…'};
-let installing=false,curState='stopped',cfg=null,snap='',dirty=false,groupErrs=[];
+let installing=false,curState='stopped',cfg=null,snap='',dirty=false,filled=false,groupErrs=[];
 
 function show(p){
   document.querySelectorAll('.page').forEach(e=>e.classList.toggle('on',e.id==='p-'+p));
   document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on',b.dataset.p===p));
   $('bar').classList.toggle('on',p==='settings'||p==='groups'||p==='bans');
-  if(p==='backup')renderBackups();if(p==='install')refreshPaths();
+  if(p==='backup')renderBackups();if(p==='console'){refreshNet();refreshFw();refreshSched()}if(p==='install')refreshPaths();
 }
 document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>show(b.dataset.p));
 
@@ -377,7 +382,7 @@ document.addEventListener('change',()=>setTimeout(touch));
 let note=false; // msg 目前是否顯示儲存/錯誤結果
 function applyLock(){
   const running=curState!=='stopped';
-  $('save').disabled=running||!cfg||!dirty||groupErrs.length>0;
+  $('save').disabled=running||!cfg||!(dirty||filled)||groupErrs.length>0;
   $('choose').disabled=running;
   $('runwarn').textContent=running?'伺服器執行中,設定無法儲存。請先關閉伺服器。':'';
   if(!note){$('msg').className='m';$('msg').textContent=dirty?'有尚未儲存的修改':''}
@@ -386,9 +391,12 @@ function say(text,cls){note=!!text;$('msg').className='m '+(cls||'');$('msg').te
 async function loadCfg(){
   const r=await api.getConfig();
   $('dir').textContent='伺服器資料夾:'+r.dir;
-  if(!r.ok){cfg=null;snap='';dirty=false;$('form').innerHTML='';say(r.error,'err');applyLock();return}
-  cfg=r.config;snap=JSON.stringify(cfg);dirty=false;say('');
-  buildForm();renderGroups();renderBans();applyLock();
+  const fail=t=>{cfg=null;snap='';dirty=filled=false;groupErrs=[];['form','groupsBox','gcheck','banBox'].forEach(i=>$(i).innerHTML='');say(t,'err');applyLock()};
+  if(!r.ok)return fail(r.error);
+  cfg=r.config;snap=JSON.stringify(cfg);dirty=false;filled=r.filled.length>0;say('');
+  try{buildForm();renderGroups();renderBans()}catch(e){return fail('設定檔內容無法顯示,可能有欄位格式不對:'+e.message)}
+  if(filled)say('設定檔缺少以下項目,已補上預設值,按「儲存」才會寫入:\n'+r.filled.join('、'),'wac');
+  applyLock();
 }
 $('reload').onclick=async()=>{
   if(dirty&&!await ask('重新讀檔會丟掉未儲存的修改。','重新讀檔'))return;
@@ -409,7 +417,7 @@ $('save').onclick=async()=>{
     r=await api.saveConfig({config:cfg,force:true});
   }
   if(!r.ok){say(r.errors.join('\n'),'err');return}
-  snap=JSON.stringify(cfg);dirty=false;
+  snap=JSON.stringify(cfg);dirty=filled=false;
   const w=r.warnings&&r.warnings.length;
   say('已儲存,舊設定備份在伺服器資料夾的 config-backups'+(w?'\n警告:'+r.warnings.join('\n警告:'):''),w?'wac':'okc');
   applyLock();
@@ -422,6 +430,11 @@ async function refreshPaths(){
   const p=await api.getPaths();
   installed=p.installed;installing=p.installing;
   $('scDir').textContent=p.steamcmd||'(尚未選擇)';$('svDir').textContent=p.server;
+  const v=p.version;
+  $('ver').textContent=!installed?'尚未安裝':[
+    '遊戲版本:'+(v.game&&!v.stale?v.game:v.game?'更新後尚未啟動(更新前為 '+v.game+')':'啟動一次伺服器後才會顯示'),
+    'Steam build:'+(v.build||'找不到安裝記錄(可能不是用 SteamCMD 安裝)'),
+    v.updated?'更新時間:'+new Date(v.updated).toLocaleString('zh-TW',{hour12:false}):''].filter(Boolean).join('\n');
   const idle=curState==='stopped'&&!installing;
   $('inst').disabled=!idle||installed||!p.steamcmd;$('upd').disabled=!idle||!installed||!p.steamcmd;
   $('chooseSc').disabled=$('choose').disabled=!idle;
@@ -458,6 +471,8 @@ async function renderBackups(){
     c.appendChild(t);
   }
   box.appendChild(c);
+  const s=await api.saveDir();
+  $('bkdir').className='u'+(s.ok?'':' err');$('bkdir').textContent=s.ok?'存檔資料夾:'+s.dir:s.error;
 }
 async function act(fn,okText){
   const r=await fn();if(!r)return;
@@ -477,12 +492,47 @@ async function refreshNet(){
     box.appendChild(r);
   });
 }
-function setFw(ok){$('fwst').textContent=ok?'已放行':'未放行';$('fwst').className=ok?'okc':'wac';$('fw').disabled=ok}
-$('fw').onclick=async()=>{
-  $('fw').disabled=true;$('fwst').className='';$('fwst').textContent='等待系統管理員授權…';
-  setFw((await api.addFirewall()).ok);
-};
+let fwBusy=false;
+function setFw(r){
+  let t,cls='wac',d=[],can=true;
+  if(r.error){t='無法確認';d.push(r.error)}
+  else{
+    if(r.blocked.length){t='被封鎖';cls='err';can=false;d.push('「'+r.blocked.join('、')+'」網路有封鎖規則:'+r.by.join('、')+'。封鎖優先於放行,請到「具有進階安全性的 Windows Defender 防火牆」的輸入規則停用它。')}
+    else if(!r.closed.length&&r.open.length){t='已放行';cls='okc';can=false}
+    else if(r.open.length){t='部分放行';d.push('「'+r.closed.join('、')+'」網路尚未放行。')}
+    else if(r.closed.length)t='未放行';
+    else{t='無法確認';d.push('目前沒有使用中的網路連線。')}
+    if(r.limited)d.push('現有規則限制了位址或網路介面,部分玩家可能連不進來。');
+    if(r.other.length)d.push('這台電腦另有防火牆:'+r.other.join('、')+'。這裡只檢查 Windows 防火牆的規則,請一併確認。');
+    t+=' (UDP '+r.port+')';
+  }
+  $('fwst').textContent=t;$('fwst').className=cls;$('fwd').textContent=d.join('\n');$('fw').disabled=!can;
+}
+async function fwRun(text,fn){
+  if(fwBusy)return;
+  fwBusy=true;$('fw').disabled=$('fwre').disabled=true;$('fwst').className='';$('fwst').textContent=text;$('fwd').textContent='';
+  try{setFw(await fn())}catch(e){setFw({error:e.message})}
+  fwBusy=false;$('fwre').disabled=false;
+}
+const refreshFw=()=>fwRun('檢查中…',api.checkFirewall);
+$('fwre').onclick=refreshFw;
+$('fw').onclick=()=>fwRun('等待系統管理員授權…',api.addFirewall);
+
+// ---------- 每日自動重啟並更新 ----------
+function showSched(s){
+  if(s.error){$('scInfo').textContent=s.error;return}
+  $('scOn').checked=s.enabled;$('scH').value=s.time.slice(0,2);
+  $('scSum').textContent=s.cycling?'執行中…':s.enabled?'每天 '+s.time:'未啟用';
+  $('scInfo').textContent=[s.enabled?'下次執行:'+new Date(s.next).toLocaleString('zh-TW',{hour12:false})+'。請保持工具開啟,且電腦不要進入睡眠。':'',
+    s.steamcmd?'':'尚未選擇 SteamCMD 資料夾,只會重啟、不會更新。請到「伺服器安裝」選擇。',s.last?'上次結果:'+s.last:''].filter(Boolean).join('\n');
+}
+for(let i=0;i<24;i++){const t=String(i).padStart(2,'0');$('scH').appendChild(el('option',{value:t,textContent:t}))}
+const saveSched=async()=>showSched(await api.setSchedule({enabled:$('scOn').checked,time:$('scH').value+':00'}));
+$('scOn').onchange=$('scH').onchange=saveSched;
+api.on('schedule',showSched);
+const refreshSched=()=>api.getSchedule().then(showSched);
+refreshSched();
 
 api.getState().then(s=>{setState(s.state);setPlayers(s.players)});
-loadCfg();refreshPaths();renderBackups();refreshNet();api.checkFirewall().then(setFw);
+loadCfg();refreshPaths();renderBackups();refreshNet();refreshFw();
 </script></body></html>
