@@ -5,6 +5,7 @@ contextBridge.exposeInMainWorld('api', {
   getState: () => ipcRenderer.invoke('get-state'),
   getConfig: () => ipcRenderer.invoke('get-config'),
   saveConfig: c => ipcRenderer.invoke('save-config', c),
+  resetConfig: () => ipcRenderer.invoke('reset-config'),
   chooseDir: () => ipcRenderer.invoke('choose-dir'),
   getNet: () => ipcRenderer.invoke('get-net'),
   checkFirewall: () => ipcRenderer.invoke('check-firewall'),

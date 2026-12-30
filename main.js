@@ -198,21 +198,43 @@ function backup(file) {
   fs.readdirSync(dir).filter(f => f.endsWith('.json')).sort().reverse().slice(20)
     .forEach(f => fs.unlinkSync(path.join(dir, f)));
 }
-ipcMain.handle('save-config', (_e, { config: c, force }) => {
-  if (proc) return { ok: false, errors: ['伺服器執行中不能存設定(關閉時會被覆蓋),請先關閉伺服器'] };
-  const errs = validate(c);
-  if (errs.length) return { ok: false, errors: errs };
+// 備份舊檔後寫入設定檔
+function writeConfig(c) {
   const file = CFG(), tmp = file + '.tmp';
-  if (!force && mtimeOf(file) !== loadedMtime) return { ok: false, conflict: true };
   try {
     if (fs.existsSync(file)) backup(file);
     fs.writeFileSync(tmp, JSON.stringify(c, null, '	'), { encoding: 'utf8' }); // UTF-8 無 BOM
     JSON.parse(fs.readFileSync(tmp, 'utf8')); // 重新解析驗證
     fs.renameSync(tmp, file); // 先寫暫存檔再改名,原檔不會寫到一半
     loadedMtime = mtimeOf(file);
-    return { ok: true, warnings: warnings(c) };
   } catch (e) {
     try { fs.unlinkSync(tmp); } catch {}
+    throw e;
+  }
+}
+// 產生乾淨的設定檔。舊檔讀得到就沿用存檔資料夾,否則伺服器會找不到原本的世界而另開新的
+ipcMain.handle('reset-config', () => {
+  if (busy()) return busy();
+  let old = {};
+  try { old = readConfig(); } catch {}
+  const c = {
+    name: 'Enshrouded Server', saveDirectory: typeof old.saveDirectory === 'string' && old.saveDirectory.trim() ? old.saveDirectory : './savegame',
+    logDirectory: './logs', ip: '0.0.0.0', queryPort: 15637, slotCount: 16, tags: [],
+    voiceChatMode: 'Proximity', enableVoiceChat: false, enableTextChat: false
+  };
+  fillMissing(c);
+  try { writeConfig(c); return { ok: true, saveDirectory: c.saveDirectory }; }
+  catch (e) { return { ok: false, error: '產生失敗,原設定檔未變動:' + e.message }; }
+});
+ipcMain.handle('save-config', (_e, { config: c, force }) => {
+  if (proc) return { ok: false, errors: ['伺服器執行中不能存設定(關閉時會被覆蓋),請先關閉伺服器'] };
+  const errs = validate(c);
+  if (errs.length) return { ok: false, errors: errs };
+  if (!force && mtimeOf(CFG()) !== loadedMtime) return { ok: false, conflict: true };
+  try {
+    writeConfig(c);
+    return { ok: true, warnings: warnings(c) };
+  } catch (e) {
     return { ok: false, errors: ['儲存失敗,原設定檔未變動:' + e.message] };
   }
 });

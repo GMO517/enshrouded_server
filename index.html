@@ -81,7 +81,7 @@ table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:7px 8px;
  </section>
  <section class="page" id="p-settings">
   <h2>伺服器設定</h2>
-  <div class="card"><span class="u" id="dir"></span> <button class="b sm" id="reload">重新讀檔</button></div>
+  <div class="card"><span class="u" id="dir"></span> <button class="b sm" id="reload">重新讀檔</button> <button class="b sm" id="reset">產生乾淨設定檔</button></div>
   <div id="runwarn" class="err"></div>
   <div id="form"></div>
  </section>
@@ -385,7 +385,7 @@ let note=false; // msg 目前是否顯示儲存/錯誤結果
 function applyLock(){
   const running=curState!=='stopped';
   $('save').disabled=running||!cfg||!(dirty||filled)||groupErrs.length>0;
-  $('choose').disabled=running;
+  $('choose').disabled=$('reset').disabled=running;
   $('runwarn').textContent=running?'伺服器執行中,設定無法儲存。請先關閉伺服器。':'';
   if(!note){$('msg').className='m';$('msg').textContent=dirty?'有尚未儲存的修改':''}
 }
@@ -403,6 +403,13 @@ async function loadCfg(){
 $('reload').onclick=async()=>{
   if(dirty&&!await ask('重新讀檔會丟掉未儲存的修改。','重新讀檔'))return;
   loadCfg();
+};
+$('reset').onclick=async()=>{
+  if(!await ask('產生一份全新的設定檔?\n\n名稱、難度、身分組、密碼和黑名單都會重設,地圖不受影響。目前的設定檔會先備份到 config-backups。'+(cfg?'':'\n\n目前的設定檔讀不到,存檔資料夾會設為預設的 ./savegame。如果你的地圖放在別處,產生後要自己改回來。'),'產生'))return;
+  const r=await api.resetConfig();
+  if(!r.ok){say(r.error,'err');return}
+  await loadCfg();
+  say('已產生乾淨的設定檔。Admin 和 Friend 的密碼是隨機的,請到「身分組」查看或修改。','okc');
 };
 $('choose').onclick=async()=>{
   if(dirty&&!await ask('更換資料夾會丟掉未儲存的修改。'))return;
