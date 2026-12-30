@@ -466,7 +466,7 @@ async function renderBackups(){
       [i.name,new Date(i.time).toLocaleString('zh-TW',{hour12:false}),fmtSize(i.size)].forEach(x=>tr.appendChild(el('td',{textContent:x})));
       const td=el('td');
       const rs=el('button',{className:'b sm',textContent:'還原'}),dl=el('button',{className:'b sm stop',textContent:'刪除'});
-      rs.onclick=()=>act(async()=>await ask('還原「'+i.name+'」?目前地圖會先自動備份。','還原')&&api.backupRestore(i.name),'已還原');
+      rs.onclick=()=>act(async()=>{const d=await api.saveDir();return d.ok?await ask('還原「'+i.name+'」?目前地圖會先自動備份。\n\n這個資料夾的內容會被清空並換成備份:\n'+d.dir,'還原')&&api.backupRestore(i.name):d},'已還原');
       dl.onclick=()=>act(async()=>await ask('刪除「'+i.name+'」?無法復原。','刪除')&&api.backupDelete(i.name),'已刪除');
       td.append(rs,' ',dl);tr.appendChild(td);t.appendChild(tr);
     });
