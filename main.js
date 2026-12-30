@@ -43,7 +43,9 @@ function start() {
   if (proc || installing) return;
   if (!fs.existsSync(EXE())) return send('error', '找不到 ' + EXE() + '(請到「伺服器設定」選擇資料夾)');
   players.clear(); pushPlayers(); setState('starting');
-  proc = spawn(EXE(), [], { cwd: SERVER_DIR, windowsHide: true });
+  const failed = e => { proc = null; setState('stopped'); send('error', '無法啟動伺服器:' + e.message + '(遊戲檔可能不完整,請重新更新)'); };
+  try { proc = spawn(EXE(), [], { cwd: SERVER_DIR, windowsHide: true }); } catch (e) { return failed(e); } // 執行檔損壞時會直接丟例外
+  proc.on('error', failed);
   let buf = '';
   const onData = d => {
     buf += d.toString('utf8');
