@@ -14,6 +14,8 @@ contextBridge.exposeInMainWorld('api', {
   installServer: () => ipcRenderer.invoke('install-server'),
   getSchedule: () => ipcRenderer.invoke('get-schedule'),
   setSchedule: s => ipcRenderer.invoke('set-schedule', s),
+  answerStall: a => ipcRenderer.send('stall-answer', a),
+  answerNotice: a => ipcRenderer.send('notice-answer', a),
   saveDir: () => ipcRenderer.invoke('save-dir'),
   backupList: () => ipcRenderer.invoke('backup-list'),
   backupCreate: () => ipcRenderer.invoke('backup-create'),

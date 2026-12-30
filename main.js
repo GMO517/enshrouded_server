@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, dialog } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, Tray } = require('electron');
 const { spawn, execFile } = require('child_process');
 const path = require('path');
 const fs = require('fs');
@@ -76,7 +76,7 @@ function createWindow() {
   win.setMenuBarVisibility(false);
   // 伺服器執行中或正在安裝時,關視窗會連帶中斷,先確認以防手滑
   win.on('close', e => {
-    if (forceClose || (!proc && !installing)) return;
+    if (forceClose || (!proc && !installing && !cycling)) return;
     e.preventDefault();
     send('confirm-close', proc ? 'server' : 'install');
   });
@@ -258,14 +258,14 @@ ipcMain.handle('choose-steamcmd', async () => {
 // 安裝與更新用同一條指令:app_update 會補齊缺的檔案、更新到最新版,不動存檔與設定檔
 const steamcmdExe = () => STEAMCMD_DIR && fs.existsSync(path.join(STEAMCMD_DIR, 'steamcmd.exe')) ? path.join(STEAMCMD_DIR, 'steamcmd.exe') : '';
 // 執行 SteamCMD,結束後回傳代碼(0 = 成功,-1 = 無法執行)
-const runUpdate = () => new Promise(res => {
+const runUpdate = (onLine = () => {}) => new Promise(res => {
   let p;
   try { // 資料夾建不起來或 steamcmd.exe 損壞時會直接丟例外,當成更新失敗處理
     fs.mkdirSync(SERVER_DIR, { recursive: true });
     p = installing = spawn(steamcmdExe(), ['+force_install_dir', SERVER_DIR, '+login', 'anonymous', '+app_update', APP_ID, 'validate', '+quit'], { cwd: STEAMCMD_DIR, windowsHide: true });
   } catch (e) { send('log', '無法安裝或更新:' + e.message); return res(-1); }
   send('installing', true);
-  const onData = d => d.toString('utf8').split(/[\r\n]+/).filter(l => l.trim()).forEach(l => send('log', l));
+  const onData = d => d.toString('utf8').split(/[\r\n]+/).filter(l => l.trim()).forEach(l => { send('log', l); onLine(l); });
   p.stdout.on('data', onData); p.stderr.on('data', onData);
   const done = (code, text) => { if (installing !== p) return; installing = null; send('log', text); send('installing', false); res(code); };
   p.on('error', e => done(-1, '無法執行 SteamCMD:' + e.message));
@@ -281,14 +281,16 @@ ipcMain.handle('install-server', () => {
 // ---------- 每日自動重啟並更新 ----------
 const SCHED_FILE = () => path.join(app.getPath('userData'), 'schedule.json');
 const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
-let sched = { enabled: false, time: '05:00', last: '' }, nextAt = 0;
+let sched = { enabled: false, time: '05:00', last: '', notice: null }, nextAt = 0; // notice:{ text, start },留到使用者按掉
+let phase = '', stall = null, stallStart = false, answerStall = () => {}; // stall:{ since, until },更新卡住、等使用者選擇
 function nextRun(time, from) {
   const [h, m] = time.split(':').map(Number), d = new Date(from);
   d.setHours(h, m, 0, 0);
   if (d <= from) d.setDate(d.getDate() + 1);
   return +d;
 }
-const schedInfo = () => ({ ...sched, next: sched.enabled ? nextAt : 0, cycling, steamcmd: !!steamcmdExe() });
+const schedInfo = () => ({ ...sched, next: sched.enabled ? nextAt : 0, cycling, phase, stall, stallStart, steamcmd: !!steamcmdExe() });
+const pushSched = () => send('schedule', schedInfo());
 function saveSched() {
   try { fs.writeFileSync(SCHED_FILE(), JSON.stringify(sched)); } catch (e) { send('log', '無法儲存排程:' + e.message); }
   send('schedule', schedInfo());
@@ -302,40 +304,112 @@ async function waitFor(ok, ms) {
   for (const end = Date.now() + ms; !ok(); await new Promise(r => setTimeout(r, 250))) if (Date.now() > end) return false;
   return true;
 }
-// 關服 → 更新 → 開服。原本沒在執行就只更新;更新失敗仍會用現有版本開服,不讓伺服器一直停著
-async function runCycle() {
+// 提醒使用者:系統通知 + 視窗浮上來並閃爍(不搶鍵盤焦點)
+// 用系統匣氣泡而不用 Notification:後者需要開始選單捷徑,免安裝版沒有
+let tray = null;
+function clearAlert() { if (tray) { tray.destroy(); tray = null; } if (win && !win.isDestroyed()) win.flashFrame(false); }
+function alertUser(title, content) {
+  if (quitting || !win || win.isDestroyed()) return;
+  clearAlert();
+  const open = () => { if (win.isMinimized()) win.restore(); win.show(); win.focus(); };
+  try {
+    tray = new Tray(path.join(__dirname, 'build', 'icon.png'));
+    tray.on('click', open); tray.on('balloon-click', open);
+    tray.displayBalloon({ title, content, iconType: 'warning' });
+  } catch (e) { send('log', '無法顯示系統通知:' + e.message); }
+  if (win.isMinimized()) win.restore();
+  win.showInactive(); win.moveTop(); win.flashFrame(true);
+}
+const STALL_MS = 600000, ANSWER_MS = 300000, IO_MS = 60000, IO_MIN = 1048576;
+// 行程累計讀寫量。下載與驗證都會讀寫磁碟,但輸出文字可能很久才出現一次,不能只看文字
+const readIo = pid => new Promise(res => execFile('powershell', ['-NoProfile', '-NonInteractive', '-Command',
+  `$p=Get-CimInstance Win32_Process -Filter 'ProcessId=${pid}'; [string]($p.ReadTransferCount+$p.WriteTransferCount)`],
+  { windowsHide: true, timeout: 30000 }, (e, out) => res(e ? 0 : Number(out) || 0)));
+// 更新並監看是否卡住。回傳 0 = 成功、'skip' = 使用者跳過、'timeout' = 卡住沒人回應、其他 = SteamCMD 失敗代碼
+async function cycleUpdate() {
+  for (let retried = false; ;) {
+    let action = '', progressAt = Date.now(), ioAt = 0, ioBase = 0;
+    const seen = new Set();
+    const progress = () => { progressAt = Date.now(); };
+    const abort = a => { action = a; stall = null; clearAlert(); pushSched(); if (installing) installing.kill(); };
+    answerStall = a => {
+      if (!stall) return;
+      if (a === 'wait') { progress(); stall = null; clearAlert(); pushSched(); }
+      else if (a === 'skip' || a === 'retry') abort(a);
+    };
+    const timer = setInterval(() => {
+      const now = Date.now(), p = installing;
+      if (!p || action) return;
+      if (now - ioAt >= IO_MS) {
+        ioAt = now;
+        readIo(p.pid).then(n => { if (n - ioBase >= IO_MIN) { ioBase = n; progress(); } });
+      }
+      if (stall) {
+        if (progressAt > stall.since) { stall = null; clearAlert(); pushSched(); } // 自己恢復了
+        else if (now > stall.until) abort('timeout');
+      } else if (now - progressAt > STALL_MS) {
+        stall = { since: now, until: now + ANSWER_MS };
+        pushSched();
+        alertUser('伺服器更新好像卡住了', '已經 10 分鐘沒有進展,伺服器目前是關閉的。5 分鐘內沒有選擇,會自動中止更新。');
+      }
+    }, 1000);
+    const code = await runUpdate(l => {
+      if (!seen.has(l)) { seen.add(l); progress(); } // 一直重複同一行不算進展
+      const m = /progress:\s*(\d+)/.exec(l), t = '更新中' + (m ? ' ' + m[1] + '%' : '…');
+      if (m && t !== phase) { phase = t; pushSched(); }
+    });
+    clearInterval(timer); stall = null; clearAlert();
+    if (!code || quitting) return code;
+    if (action === 'retry') { retried = false; continue; }
+    if (action) return action;
+    if (retried) return code;
+    retried = true; // SteamCMD 自我更新後常要再跑一次
+  }
+}
+// 關服 → 更新 → 開服。原本沒在執行就只更新;更新失敗仍會嘗試開服,不讓伺服器一直停著
+async function runCycle(forceStart = false) {
   if (cycling) return;
   if (installing) return schedResult('略過:正在手動安裝或更新');
   cycling = true;
-  const wasRunning = !!proc && state !== 'stopping', msg = [];
-  let result;
-  send('log', '[自動重啟] 開始'); send('schedule', schedInfo());
+  const wasRunning = forceStart || (!!proc && state !== 'stopping'), msg = [];
+  stallStart = wasRunning;
+  const setPhase = p => { phase = p; pushSched(); };
+  let result, notice = '';
+  send('log', '[自動重啟] 開始'); setPhase('關服中…');
   try {
     if (proc) {
-      if (wasRunning) stop();
-      if (!await waitFor(() => !proc, 90000)) { result = '失敗:伺服器無法關閉,沒有更新'; return; }
+      if (state !== 'stopping') stop();
+      if (!await waitFor(() => !proc, 90000)) { result = notice = '失敗:伺服器無法關閉,沒有更新'; return; }
     }
     if (quitting) return;
+    let code = 0;
     if (!steamcmdExe()) msg.push('沒有更新(未選擇 SteamCMD 資料夾)');
     else {
-      const limit = setTimeout(() => { send('log', '[自動重啟] 更新超過 60 分鐘,中止'); if (installing) installing.kill(); }, 3600000);
-      let code = await runUpdate();
-      if (code && !quitting) code = await runUpdate(); // SteamCMD 自我更新後常要再跑一次
-      clearTimeout(limit);
-      msg.push(code ? '更新失敗(代碼 ' + code + '),沿用現有版本' : '更新完成');
+      setPhase('更新中…');
+      code = await cycleUpdate();
+      msg.push(!code ? '更新完成' : code === 'skip' ? '已跳過更新' : code === 'timeout' ? '更新卡住,已自動中止' : '更新失敗(代碼 ' + code + ')');
     }
     if (quitting) return;
+    let up = true;
     if (!wasRunning) msg.push('伺服器原本沒有執行,所以沒有開服');
     else {
+      setPhase('開服中…');
       start();
       await waitFor(() => state === 'running' || !proc, 600000);
-      msg.push(state === 'running' ? '已重新開服' : proc ? '已啟動伺服器,但 10 分鐘內沒有進入執行狀態' : '開服失敗,請查看記錄');
+      up = state === 'running';
+      msg.push(up ? (code ? '已用現有檔案重新開服' : '已重新開服') : proc ? '已啟動伺服器,但 10 分鐘內沒有進入執行狀態' : '開服失敗,請查看記錄');
     }
     result = msg.join(',');
-  } catch (e) { result = '失敗:' + e.message; }
+    if (!up) notice = result + (code ? '。遊戲檔可能不完整,重新更新可以修復。' : '。');
+    else if (code && code !== 'skip') notice = result + '。伺服器可能還是舊版本。';
+  } catch (e) { result = notice = '失敗:' + e.message; }
   finally {
-    cycling = false;
-    if (result) schedResult(result); else send('schedule', schedInfo());
+    cycling = false; phase = '';
+    if (result) {
+      sched.notice = notice && !quitting ? { text: notice, start: wasRunning } : null;
+      schedResult(result);
+      if (sched.notice) alertUser('自動重啟並更新沒有順利完成', notice);
+    } else pushSched();
   }
 }
 function schedTick() {
@@ -349,7 +423,7 @@ function schedTick() {
 function loadSched() {
   try {
     const s = JSON.parse(fs.readFileSync(SCHED_FILE(), 'utf8'));
-    if (TIME_RE.test(s.time)) sched = { enabled: s.enabled === true, time: s.time.slice(0, 2) + ':00', last: String(s.last || '') }; // 介面只能選整點,舊版存的分鐘歸零
+    if (TIME_RE.test(s.time)) sched = { enabled: s.enabled === true, time: s.time.slice(0, 2) + ':00', last: String(s.last || ''), notice: s.notice && typeof s.notice.text === 'string' ? { text: s.notice.text, start: s.notice.start === true } : null }; // 介面只能選整點,舊版存的分鐘歸零
   } catch {}
   nextAt = nextRun(sched.time, new Date());
   setInterval(schedTick, 5000);
@@ -361,6 +435,14 @@ ipcMain.handle('set-schedule', (_e, s) => {
   nextAt = nextRun(sched.time, new Date());
   saveSched();
   return schedInfo();
+});
+
+ipcMain.on('stall-answer', (_e, a) => answerStall(a));
+ipcMain.on('notice-answer', (_e, a) => {
+  const n = sched.notice;
+  if (!n || cycling) return;
+  sched.notice = null; clearAlert(); saveSched();
+  if (a === 'retry') runCycle(n.start);
 });
 
 // ---------- 地圖備份 ----------
@@ -476,6 +558,6 @@ app.whenReady().then(() => {
   createWindow();
   if (process.argv.includes('--autostart')) win.webContents.once('did-finish-load', start);
 });
-app.on('before-quit', () => { quitting = true; if (installing) installing.kill(); });
+app.on('before-quit', () => { quitting = true; clearAlert(); if (installing) installing.kill(); });
 app.on('before-quit', e => { if (proc) { e.preventDefault(); stop(); proc.once('exit', () => app.quit()); } });
 app.on('window-all-closed', () => app.quit());

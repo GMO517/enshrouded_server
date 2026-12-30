@@ -48,11 +48,11 @@ table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:7px 8px;
 .empty{color:var(--mu);padding:4px 0}
 #bar{display:none;align-items:center;gap:14px;padding:10px 24px;background:#0a101a;border-top:1px solid var(--line)}
 #bar.on{display:flex}#bar .m{flex:1;white-space:pre-wrap;font-size:13px}
-#modal{display:none;position:fixed;inset:0;background:#0009;align-items:center;justify-content:center;z-index:90}
-#modal.on{display:flex}
-#modal .box{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:20px 22px;min-width:280px;max-width:420px;box-shadow:0 8px 32px #000a}
-#modal #mmsg{font-size:15px;margin-bottom:18px}
-#modal .acts{display:flex;justify-content:flex-end;gap:10px}
+#modal,#alert{display:none;position:fixed;inset:0;background:#0009;align-items:center;justify-content:center;z-index:90}
+#modal.on,#alert.on{display:flex}#alert{z-index:91}
+#modal .box,#alert .box{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:20px 22px;min-width:280px;max-width:420px;box-shadow:0 8px 32px #000a}
+#modal #mmsg{font-size:15px;margin-bottom:18px;white-space:pre-wrap;word-break:break-word}#alert h3{margin:0 0 8px;color:var(--wa)}#amsg{white-space:pre-wrap;margin-bottom:18px}
+#modal .acts,#alert .acts{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:10px}
 #tip{position:fixed;display:none;max-width:300px;background:#080d15;color:var(--tx);border:1px solid var(--ac);border-radius:6px;padding:7px 10px;font-size:13px;white-space:pre-wrap;z-index:99;pointer-events:none}
 @media (prefers-reduced-motion:no-preference){button.b{transition:filter .15s}}
 </style></head><body>
@@ -96,6 +96,7 @@ table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:7px 8px;
 </div>
 <div id="bar"><div class="m" id="msg"></div><button class="b pri" id="save">儲存設定</button></div>
 </main>
+<div id="alert" role="alertdialog" aria-modal="true" aria-labelledby="atitle" aria-describedby="amsg"><div class="box"><h3 id="atitle"></h3><div id="amsg"></div><div class="acts" id="aacts"></div></div></div>
 <div id="modal"><div class="box"><div id="mmsg"></div><div class="acts"><button class="b" id="mno">取消</button><button class="b stop" id="myes">確定</button></div></div></div>
 <div id="tip"></div>
 <script>
@@ -122,11 +123,12 @@ function ask(msg,ok='確定'){
 }
 api.on('confirm-close',k=>ask(k==='server'?'關閉視窗會一併關閉伺服器。':'關閉視窗會中斷安裝。','關閉').then(ok=>ok&&api.forceClose()));
 function el(tag,props){return Object.assign(document.createElement(tag),props||{})}
+let cycling=false,phase='';
+const paintStatus=()=>{$('status').textContent=$('status2').textContent=cycling?'自動重啟:'+phase:L[curState];$('start').disabled=curState!=='stopped'||installing||cycling};
 function setState(s){
   curState=s;
-  $('status').textContent=$('status2').textContent=L[s];
   $('dot').className='dot '+s;
-  $('start').disabled=s!=='stopped'||installing;
+  paintStatus();
   $('stop').disabled=!(s==='running'||s==='starting');
   if(s==='stopped'&&!dirty)loadCfg(); // 關服時伺服器可能改過設定檔,沒有未存修改就重新讀
   applyLock();refreshPaths();
@@ -435,7 +437,7 @@ async function refreshPaths(){
     '遊戲版本:'+(v.game&&!v.stale?v.game:v.game?'更新後尚未啟動(更新前為 '+v.game+')':'啟動一次伺服器後才會顯示'),
     'Steam build:'+(v.build||'找不到安裝記錄(可能不是用 SteamCMD 安裝)'),
     v.updated?'更新時間:'+new Date(v.updated).toLocaleString('zh-TW',{hour12:false}):''].filter(Boolean).join('\n');
-  const idle=curState==='stopped'&&!installing;
+  const idle=curState==='stopped'&&!installing&&!cycling;
   $('inst').disabled=!idle||installed||!p.steamcmd;$('upd').disabled=!idle||!installed||!p.steamcmd;
   $('chooseSc').disabled=$('choose').disabled=!idle;
   $('start').disabled=!idle;
@@ -519,10 +521,29 @@ $('fwre').onclick=refreshFw;
 $('fw').onclick=()=>fwRun('等待系統管理員授權…',api.addFirewall);
 
 // ---------- 每日自動重啟並更新 ----------
+// 更新卡住或沒有順利完成時跳出的提醒,必須選一個按鈕才會關閉
+let alertKey='',alertTimer=0;
+function showAlert(s){
+  const key=s.stall?'s'+s.stall.since:s.notice&&!s.cycling?'n'+s.notice.text:'';
+  if(key===alertKey)return;
+  alertKey=key;clearInterval(alertTimer);$('alert').classList.toggle('on',!!key);
+  if(!key)return;
+  const btns=(list,send)=>{$('aacts').innerHTML='';list.forEach(([a,t,c])=>$('aacts').appendChild(el('button',{className:'b '+(c||''),textContent:t,onclick:()=>send(a)})));$('aacts').firstChild.focus()};
+  if(s.stall){
+    $('atitle').textContent='伺服器更新好像卡住了';
+    const tick=()=>{const n=Math.max(0,Math.ceil((s.stall.until-Date.now())/1000));$('amsg').textContent='已經 10 分鐘沒有進展,伺服器目前是關閉的。\n'+Math.floor(n/60)+':'+String(n%60).padStart(2,'0')+' 後沒有選擇,會自動中止更新'+(s.stallStart?'並嘗試開服。':'。')};
+    tick();alertTimer=setInterval(tick,1000);
+    btns([['wait','繼續等'],['retry','重新更新'],['skip',s.stallStart?'跳過更新,直接開服':'中止更新','pri']],api.answerStall);
+  }else{
+    $('atitle').textContent='自動重啟並更新沒有順利完成';$('amsg').textContent=s.notice.text;
+    btns([['dismiss','知道了'],['retry',curState==='stopped'?'重新更新':'關服並重新更新','pri']],api.answerNotice);
+  }
+}
 function showSched(s){
   if(s.error){$('scInfo').textContent=s.error;return}
+  const changed=cycling!==s.cycling;cycling=s.cycling;phase=s.phase;paintStatus();if(changed)refreshPaths();showAlert(s);
   $('scOn').checked=s.enabled;$('scH').value=s.time.slice(0,2);
-  $('scSum').textContent=s.cycling?'執行中…':s.enabled?'每天 '+s.time:'未啟用';
+  $('scSum').textContent=s.cycling?s.phase:s.enabled?'每天 '+s.time:'未啟用';
   $('scInfo').textContent=[s.enabled?'下次執行:'+new Date(s.next).toLocaleString('zh-TW',{hour12:false})+'。請保持工具開啟,且電腦不要進入睡眠。':'',
     s.steamcmd?'':'尚未選擇 SteamCMD 資料夾,只會重啟、不會更新。請到「伺服器安裝」選擇。',s.last?'上次結果:'+s.last:''].filter(Boolean).join('\n');
 }
