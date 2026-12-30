@@ -119,6 +119,7 @@ function warnings(c) {
 // 把 JSON 語法錯誤換成看得懂的說明。不附原文片段,以免截圖時露出密碼
 function jsonHint(text, e) {
   if (!text.trim()) return '檔案是空的。請啟動一次伺服器讓它重新產生設定檔,或從 config-backups 還原';
+  if (!/^\s*[{[/]/.test(text)) return '內容不是設定檔,可能被其他文字蓋掉了。請從 config-backups 還原,或到「伺服器設定」按「產生乾淨設定檔」';
   const at = i => '第 ' + text.slice(0, i).split('\n').length + ' 行';
   const esc = /(?:^|[^\\])(?:\\\\)*\\(?!["\\/bfnrtu])/.exec(text);
   if (esc) return at(esc.index + esc[0].length) + '有單獨的反斜線「\\」。路徑請改用正斜線,例如 "./savegame"';
